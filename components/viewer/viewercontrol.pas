@@ -200,6 +200,7 @@ type
     FMappedFile:         Pointer;
     FPosition:           PtrInt;
     FHPosition:          Integer;  // Tab for text during horizontal scroll
+    FRewrap932: Boolean;
     FHLowEnd:            Integer;  // End for HPosition (string with max char)
     FVisibleOffset:      PtrInt;   // Offset in symbols for current line (see IsVisible and MakeVisible)
     FLowLimit:           PtrInt;   // Lowest possible value for Position
@@ -357,6 +358,7 @@ type
     function Len932(P: PtrInt): Integer;
     function Align932(P: PtrInt; Up: Boolean): PtrInt;
     procedure Range932(var A, B: PtrInt);
+    function Row932(P: PtrInt; Prev: Boolean): PtrInt;
     function Skip932(P, Stop: PtrInt): PtrInt;
 
     {en
@@ -695,6 +697,13 @@ begin
   end;
 
   FLineList.Clear;
+  // Recompute after the canvas and column width reflect the new size.
+  if FRewrap932 then
+  begin
+    FRewrap932 := False;
+    if Is932Text and (Mode in [vcmWrap, vcmBook]) then
+      SetPosition(FPosition);
+  end;
 
   case FViewerControlMode of
     vcmBin : WriteBin;
@@ -1006,16 +1015,28 @@ var
   MaxLineLength: Boolean;
   CharLenInBytes: Integer;
   OldPos, LastSpacePos: PtrInt;
+  PixelLimit: Integer;
   LastSpaceResult: Integer;
 begin
   Result := 0;
   DataLength := 0;
+  PixelLimit := FTextWidth;
+  if FViewerControlMode = vcmWrap then PixelLimit := GetClientRect.Width - FLeftMargin;
   LastSpacePos := -1;
   MaxLineLength := True;
   OldPos := iStartPos;
 
   while MaxLineLength and (iStartPos < aLimit) do
   begin
+    if Is932Text and (FViewerControlMode in [vcmWrap,vcmBook]) then begin
+      CharLenInBytes := Len932(iStartPos);
+      if (CharLenInBytes = 0) or (CharLenInBytes > aLimit-iStartPos) then Break;
+      if (iStartPos > OldPos) and not (PByte(GetDataAdr)[iStartPos] in [10,13]) then
+        if Canvas.TextWidth(GetText(OldPos, iStartPos-OldPos+CharLenInBytes, 0)) > PixelLimit then begin
+          MaxLineLength := False;
+          Break;
+        end;
+    end;
     case GetNextCharAsAscii(iStartPos, CharLenInBytes) of
       9:             // tab
         Inc(Result, FTabSpaces - Result mod FTabSpaces);
@@ -1049,6 +1070,7 @@ begin
 
     iStartPos := iStartPos + CharLenInBytes;
     DataLength := iStartPos - OldPos;
+    if Is932Text and (FViewerControlMode in [vcmWrap,vcmBook]) then Continue;
     case FViewerControlMode of
     vcmText:   MaxLineLength := Result < FMaxTextWidth;
     vcmWrap:   MaxLineLength := Result < FTextWidth;
@@ -1381,7 +1403,8 @@ begin
       Result := GetStartOfLineFixed(FCustom.ValuesPerLine);
 
     vcmText, vcmWrap, vcmBook:
-      Result := GetStartOfLineText;
+      if Is932Text then Result := Row932(aPosition, False)
+      else Result := GetStartOfLineText;
     else
       Result := aPosition;
   end;
@@ -1539,7 +1562,8 @@ begin
     vcmHex,vcmDec:
       Result := GetPrevLineFixed(FCustom.ValuesPerLine);
     vcmText, vcmWrap, vcmBook:
-      Result := GetPrevLineText;
+      if Is932Text then Result := Row932(aPosition, True)
+      else Result := GetPrevLineText;
     else
       Result := aPosition;
   end;
@@ -1587,6 +1611,7 @@ function TViewerControl.GetStartOfNextLine(aPosition: PtrInt): PtrInt;
   end;
 
 var
+  NextBytes: PtrInt;
   i: Integer;
 begin
   if aPosition < FLowLimit then
@@ -1610,7 +1635,10 @@ begin
     vcmHex,vcmDec:
       Result := GetNextLineFixed(FCustom.ValuesPerLine);
     vcmText, vcmWrap, vcmBook:
-      Result := GetNextLineText;
+      if Is932Text then begin
+        Result := GetStartOfLine(aPosition);
+        CalcTextLineLength(Result, FHighLimit, NextBytes);
+      end else Result := GetNextLineText;
     else
       Result := aPosition;
   end;
@@ -3298,6 +3326,32 @@ begin
   A := Align932(A, False);
 end;
 
+function TViewerControl.Row932(P: PtrInt; Prev: Boolean): PtrInt;
+var Q, N: PtrInt; D: PByte;
+begin
+  P := Align932(P, False);
+  if P <= FLowLimit then Exit(FLowLimit);
+  D := GetDataAdr;
+  Q := P;
+  if P < FHighLimit then
+    if (D[P] = 10) and (D[P-1] = 13) then Dec(Q);
+  if Prev or (P = FHighLimit) then begin
+    if Q > FLowLimit then
+      if D[Q-1] = 10 then Dec(Q);
+    if Q > FLowLimit then
+      if D[Q-1] = 13 then Dec(Q);
+  end;
+  while Q > FLowLimit do begin
+    if D[Q-1] in [10,13] then Break;
+    Dec(Q);
+  end;
+  repeat
+    Result := Q;
+    CalcTextLineLength(Q, FHighLimit, N);
+    if Q <= Result then Exit;
+  until (Q > P) or ((Q = P) and (Prev or (P = FHighLimit)));
+end;
+
 function TViewerControl.Skip932(P, Stop: PtrInt): PtrInt;
 var I, N: Integer;
 begin
@@ -3806,6 +3860,7 @@ end;
 procedure TViewerControl.DoOnResize;
 begin
   inherited DoOnResize;
+  FRewrap932 := True;
   UpdateScrollbars;
   // Force recalculating position.
   SetPosition(FPosition);
