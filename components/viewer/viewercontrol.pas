@@ -357,6 +357,7 @@ type
     function Len932(P: PtrInt): Integer;
     function Align932(P: PtrInt; Up: Boolean): PtrInt;
     procedure Range932(var A, B: PtrInt);
+    function Skip932(P, Stop: PtrInt): PtrInt;
 
     {en
        Returns next unicode character from the file, depending on Encoding.
@@ -1895,6 +1896,7 @@ end;
 procedure TViewerControl.WriteText;
 var
   yIndex, xIndex, w, i: Integer;
+  NewStart: PtrInt;
   LineStart, iPos: PtrInt;
   CharLenInBytes: Integer;
   DataLength: PtrInt;
@@ -1938,6 +1940,23 @@ begin
 
       i := CalcTextLineLength(iPos, FHighLimit, DataLength);
 
+      // FHPosition counts characters. Wide glyphs can overflow even when
+      // the nominal number of columns fits. Keep the last glyph reachable.
+      if Is932Text and (Mode = vcmText) and (DataLength > 0) then
+      begin
+        if Canvas.TextWidth(GetText(LineStart, DataLength, 0)) > GetClientRect.Width - FLeftMargin then
+        begin
+          i := 0;
+          NewStart := LineStart;
+          while NewStart < LineStart + DataLength do
+          begin
+            Inc(NewStart, Len932(NewStart));
+            Inc(i);
+          end;
+          Inc(i, FTextWidth - 1);
+        end
+        else i := FTextWidth;
+      end;
       if i > FHLowEnd then FHLowEnd:= i;
 
       if DataLength = 0 then
@@ -1945,6 +1964,11 @@ begin
       else begin
         if (Mode = vcmText) and (FHPosition > 0) then
         begin
+          if Is932Text then begin
+            NewStart := Skip932(LineStart, LineStart+DataLength);
+            Dec(DataLength, NewStart-LineStart);
+            LineStart := NewStart;
+          end else
           for i:= 1 to FHPosition do
           begin
             GetNextCharAsAscii(LineStart, CharLenInBytes);
@@ -3033,6 +3057,8 @@ var
 
     if (Mode = vcmText) and (FHPosition > 0) then
     begin
+      if Is932Text then tmpPosition := Skip932(StartLine, EndLine)
+      else
       for J:= 1 to FHPosition do
       begin
         GetNextCharAsAscii(tmpPosition, CharLenInBytes);
@@ -3270,6 +3296,19 @@ begin
   if A = B then B := Align932(B, False)
   else B := Align932(B, True);
   A := Align932(A, False);
+end;
+
+function TViewerControl.Skip932(P, Stop: PtrInt): PtrInt;
+var I, N: Integer;
+begin
+  Result := P;
+  for I := 1 to FHPosition do begin
+    if Result >= Stop then Break;
+    if PByte(GetDataAdr)[Result] in [10,13] then Break;
+    N := Len932(Result);
+    if (N = 0) or (N > Stop-Result) then Break;
+    Inc(Result, N);
+  end;
 end;
 
 
@@ -3688,6 +3727,7 @@ begin
       FVisibleOffset:= 0;
       StartPos:= GetStartOfLine(aPosition);
       // Calculate horizontal offset in symbols
+      if Is932Text and ((aPosition < FLowLimit) or (aPosition > FHighLimit)) then Exit(False);
       while (StartPos < aPosition) do
       begin
         GetNextCharAsAscii(StartPos, CharLenInBytes);
