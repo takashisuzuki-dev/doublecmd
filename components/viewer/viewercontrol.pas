@@ -356,6 +356,7 @@ type
     function Is932Text: Boolean;
     function Len932(P: PtrInt): Integer;
     function Align932(P: PtrInt; Up: Boolean): PtrInt;
+    procedure Range932(var A, B: PtrInt);
 
     {en
        Returns next unicode character from the file, depending on Encoding.
@@ -2200,6 +2201,7 @@ end;
 
 procedure TViewerControl.SetCaretPos(AValue: PtrInt);
 begin
+  if Is932Text then AValue := Align932(AValue, False);
   if FCaretPos <> AValue then
   begin
     FCaretPos := AValue;
@@ -2224,7 +2226,15 @@ begin
 end;
 
 procedure TViewerControl.SetBlockBegin(const AValue: PtrInt);
+var P: PtrInt;
 begin
+  if Is932Text then begin
+    P := Align932(AValue, False);
+    FBlockBeg := P;
+    if FBlockBeg > FBlockEnd then FBlockEnd := P;
+    Invalidate;
+    Exit;
+  end;
   if (AValue >= FLowLimit) and (AValue < FHighLimit) then
   begin
     if FBlockEnd < AValue then
@@ -2235,7 +2245,15 @@ begin
 end;
 
 procedure TViewerControl.SetBlockEnd(const AValue: PtrInt);
+var P: PtrInt;
 begin
+  if Is932Text then begin
+    P := Align932(AValue, True);
+    FBlockEnd := P;
+    if FBlockBeg > FBlockEnd then FBlockBeg := P;
+    Invalidate;
+    Exit;
+  end;
   if (AValue >= FLowLimit) and (AValue < FHighLimit) then
   begin
     if FBlockBeg > AValue then
@@ -3124,6 +3142,7 @@ begin
 
   if AStart <= AEnd then
   begin
+    Range932(AStart, AEnd);
     FBlockBeg := AStart;
     FBlockEnd := AEnd;
     Invalidate;
@@ -3136,6 +3155,8 @@ var
 begin
   if (FBlockEnd - FBlockBeg) <= 0 then
     Exit;
+  Range932(FBlockBeg, FBlockEnd);
+  if FBlockEnd <= FBlockBeg then Exit;
   if (FBlockEnd - FBlockBeg) > 1024 * 1024 then // Max 1 MB to clipboard
     Exit;
   SetString(sText, GetDataAdr + FBlockBeg, FBlockEnd - FBlockBeg);
@@ -3241,6 +3262,14 @@ begin
   end;
   if Odd(P-Q) then
     if Up then Inc(Result) else Dec(Result);
+end;
+
+procedure TViewerControl.Range932(var A, B: PtrInt);
+begin
+  if not Is932Text then Exit;
+  if A = B then B := Align932(B, False)
+  else B := Align932(B, True);
+  A := Align932(A, False);
 end;
 
 
@@ -3945,6 +3974,12 @@ procedure TViewerControl.UpdateSelectionAndCaret;
   end;
 
 begin
+  if Is932Text then begin
+    FCaretPos := Align932(FCaretPos, False);
+    Range932(FBlockBeg, FBlockEnd);
+    if FBlockEnd < FBlockBeg then FBlockEnd := FBlockBeg;
+    Exit;
+  end;
   if (FBlockBeg < FLowLimit) or (FBlockBeg >= FHighLimit) or
      (FBlockEnd < FLowLimit) or (FBlockEnd >= FHighLimit) then
   begin
