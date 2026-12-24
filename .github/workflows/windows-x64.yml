@@ -2,7 +2,7 @@ name: Windows x64 viewer build
 on:
   workflow_dispatch:
   push:
-    branches: [master]
+    branches: [master, 'fix/**']
     tags: ['*cp932*']
 
 permissions:
