@@ -1,0 +1,57 @@
+name: Windows x64 viewer build
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    tags: ['*cp932*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      CPU_TARGET: x86_64
+      OS_TARGET: win64
+      LCL_PLATFORM: win32
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: gcarreno/setup-lazarus@v3
+        with:
+          lazarus-version: '4.4'
+      - name: Locate Lazarus and native compiler
+        shell: pwsh
+        run: |
+          $homeDir = Split-Path (Get-Command lazbuild.exe -ErrorAction Stop).Source
+          "LAZARUS_HOME=$homeDir" >> $env:GITHUB_ENV
+          $compiler = Get-ChildItem "$homeDir\fpc\*\bin\x86_64-win64\fpc.exe" | Select-Object -First 1
+          if (!$compiler) { throw 'Missing x64 FPC' }
+          $compiler.DirectoryName >> $env:GITHUB_PATH
+          & $compiler.FullName -iV
+          lazbuild --version
+      - name: Build components and release executable
+        shell: cmd
+        run: |
+          call build.bat components
+          if errorlevel 1 exit /b 1
+          call build.bat doublecmd
+          if errorlevel 1 exit /b 1
+          if not exist doublecmd.exe exit /b 1
+      - name: Verify AMD64 executable
+        shell: pwsh
+        run: |
+          $exe = [IO.File]::ReadAllBytes((Resolve-Path doublecmd.exe).Path)
+          $pe = [BitConverter]::ToInt32($exe, 60)
+          if ([BitConverter]::ToUInt32($exe, $pe) -ne 0x4550 -or
+              [BitConverter]::ToUInt16($exe, $pe + 4) -ne 0x8664) { throw 'Expected AMD64 PE' }
+          Get-FileHash doublecmd.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: doublecmd-win64-${{ github.sha }}
+          path: doublecmd.exe
+          if-no-files-found: error
