@@ -353,6 +353,9 @@ type
     procedure UpdateScrollbars;
 
     procedure DoOnResize; override;
+    function Is932Text: Boolean;
+    function Len932(P: PtrInt): Integer;
+    function Align932(P: PtrInt; Up: Boolean): PtrInt;
 
     {en
        Returns next unicode character from the file, depending on Encoding.
@@ -3196,6 +3199,50 @@ begin
     end;
   end;
 end;
+function TViewerControl.Is932Text: Boolean;
+begin
+  Result := (FEncoding = veCp932) and
+            (FViewerControlMode in [vcmText, vcmWrap, vcmBook]);
+end;
+
+function Lead932(B: Byte): Boolean; inline;
+begin
+  Result := B in [$81..$9F, $E0..$FC];
+end;
+
+function Trail932(B: Byte): Boolean; inline;
+begin
+  Result := B in [$40..$7E, $80..$FC];
+end;
+
+function TViewerControl.Len932(P: PtrInt): Integer;
+var D: PByte;
+begin
+  if (P < FLowLimit) or (P >= FHighLimit) then Exit(0);
+  Result := 1;
+  if FHighLimit - P < 2 then Exit;
+  D := GetDataAdr;
+  if Lead932(D[P]) and Trail932(D[P+1]) then Result := 2;
+end;
+
+function TViewerControl.Align932(P: PtrInt; Up: Boolean): PtrInt;
+var Q: PtrInt; D: PByte;
+begin
+  if P <= FLowLimit then Exit(FLowLimit);
+  if P >= FHighLimit then Exit(FHighLimit);
+  Result := P;
+  D := GetDataAdr;
+  if not Trail932(D[P]) then Exit;
+  // A lead can also be a trail. Pair the run from its left boundary.
+  Q := P;
+  while Q > FLowLimit do begin
+    if not Lead932(D[Q-1]) then Break;
+    Dec(Q);
+  end;
+  if Odd(P-Q) then
+    if Up then Inc(Result) else Dec(Result);
+end;
+
 
 function TViewerControl.GetNextCharAsAscii(const iPosition: PtrInt; out CharLenInBytes: Integer): Cardinal;
 var
@@ -3316,8 +3363,14 @@ begin
       else
         CharLenInBytes := 0;
 
-    veCp932, // Unsupported variable-width encodings
-    veCp936, // TODO: Add cp932, cp936, cp949, cp950 encoding support
+    veCp932:
+      begin
+        if Is932Text then CharLenInBytes := Len932(iPosition)
+        else if iPosition < FHighLimit then CharLenInBytes := 1
+        else CharLenInBytes := 0;
+        if CharLenInBytes = 1 then Result := PByte(GetDataAdr)[iPosition];
+      end;
+    veCp936, // TODO: Add cp936, cp949, cp950 encoding support
     veCp949,
     veCp950:
       if iPosition < FHighLimit then
@@ -3452,8 +3505,16 @@ begin
       else
         CharLenInBytes := 0;
 
-    veCp932, // Unsupported variable-width encodings
-    veCp936, // TODO: Add cp932, cp936, cp949, cp950 encoding support
+    veCp932:
+      begin
+        CharLenInBytes := 0;
+        if (iPosition > FLowLimit) and (iPosition <= FHighLimit) then begin
+          if Is932Text then CharLenInBytes := iPosition - Align932(iPosition-1, False)
+          else CharLenInBytes := 1;
+          if CharLenInBytes = 1 then Result := PByte(GetDataAdr)[iPosition-1];
+        end;
+      end;
+    veCp936, // TODO: Add cp936, cp949, cp950 encoding support
     veCp949,
     veCp950:
       if iPosition > FLowLimit then
@@ -3510,8 +3571,13 @@ begin
     veUtf32be, veUtf32le:
       CharLenInBytes := 4;
 
-    veCp932, // Unsupported variable-width encodings
-    veCp936, // TODO: Add cp932, cp936, cp949, cp950 encoding support
+    veCp932:
+      begin
+        if Is932Text then CharLenInBytes := Len932(iPosition)
+        else if iPosition < FHighLimit then CharLenInBytes := 1
+        else CharLenInBytes := 0;
+      end;
+    veCp936, // TODO: Add cp936, cp949, cp950 encoding support
     veCp949,
     veCp950:
       CharLenInBytes := 1;
