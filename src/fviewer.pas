@@ -3526,6 +3526,7 @@ const
   bNewSearch: Boolean = False;
 var
   T: QWord;
+  Search932: Boolean;
   PAdr: PtrInt;
   PAnsiAddr: PByte;
   bTextFound: Boolean;
@@ -3635,6 +3636,9 @@ begin
         end;
       end;
     end;
+    Search932 := (ViewerControl.Encoding = veCp932) and
+                 (ViewerControl.Mode in [vcmText,vcmWrap,vcmBook]) and
+                 not FFindDialog.chkHex.Checked and not FFindDialog.cbRegExp.Checked;
 
     // Choose search start position.
     if FLastSearchPos <> ViewerControl.CaretPos then
@@ -3656,14 +3660,18 @@ begin
       if bNewSearch then
         FLastSearchPos := 0
       else if FLastSearchPos < ViewerControl.FileSize - iSearchParameter then
-        FLastSearchPos := FLastSearchPos + iSearchParameter;
+        FLastSearchPos := FLastSearchPos + iSearchParameter
+      else if Search932 and (FLastMatchLength > 0) then
+        FLastSearchPos := ViewerControl.FileSize;
     end
     else begin
       iSearchParameter:= IfThen(ViewerControl.Encoding in ViewerEncodingDoubleByte, 2, 1);
       if bNewSearch then
         FLastSearchPos := ViewerControl.FileSize - 1
       else if FLastSearchPos >= iSearchParameter then
-        FLastSearchPos := FLastSearchPos - iSearchParameter;
+        FLastSearchPos := FLastSearchPos - iSearchParameter
+      else if Search932 and (FLastMatchLength > 0) then
+        FLastSearchPos := -1;
     end;
     bNewSearch := False;
 
@@ -3687,8 +3695,16 @@ begin
       end;
     end
     else begin
-      // Using standard search algorithm if hex or case sensitive and multibyte
-      if FFindDialog.chkHex.Checked or (FFindDialog.cbCaseSens.Checked and (ViewerControl.Encoding in ViewerEncodingMultiByte)) then
+      // Literal CP932 searches must start at character boundaries.
+      if Search932 then
+      begin
+        PAdr := ViewerControl.FindUtf8Text(FLastSearchPos, sSearchTextU,
+                     FFindDialog.cbCaseSens.Checked, bSearchBackwards);
+        bTextFound := PAdr <> -1;
+        if bTextFound then FLastSearchPos := PAdr;
+      end
+      // Use the standard byte search for hex and other case-sensitive multibyte text.
+      else if FFindDialog.chkHex.Checked or (FFindDialog.cbCaseSens.Checked and (ViewerControl.Encoding in ViewerEncodingMultiByte)) then
       begin
         PAnsiAddr := PosMem(ViewerControl.GetDataAdr, ViewerControl.FileSize,
                             FLastSearchPos, sSearchTextA,
