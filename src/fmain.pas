@@ -7494,7 +7494,7 @@ begin
       FRestoredWidth := MulDiv(FRestoredWidth, Screen.PixelsPerInch, FPixelsPerInch);
       FRestoredHeight := MulDiv(FRestoredHeight, Screen.PixelsPerInch, FPixelsPerInch);
     end;
-    if gConfig.GetValue(ANode, 'Maximized', True) then
+    if gConfig.GetValue(ANode, 'Maximized', False) then
       lastWindowState:= TWindowState.wsMaximized
     else begin
       lastWindowState:= TWindowState.wsNormal;
